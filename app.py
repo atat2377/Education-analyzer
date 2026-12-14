@@ -1,5 +1,4 @@
 import streamlit as st
-from audio_recorder_streamlit import audio_recorder
 from openai import OpenAI
 
 # Initialize OpenAI Client
@@ -21,31 +20,19 @@ analysis_focus = st.sidebar.text_area(
 )
 
 st.subheader("🎤 Session Recording")
-st.write("Click the mic icon to start recording, and click it again to stop.")
+audio_value = st.audio_input("Record your session")
 
-audio_data = audio_recorder(
-    text="Click to record",
-    recording_text="Recording... Click again to stop",
-    neutral_color="#2b5c8f",
-    recording_color="#e63946"
-)
-
-if audio_data is not None:
-    st.audio(audio_data, format="audio/wav")
+if audio_value is not None:
+    st.audio(audio_value)
     
-    temp_filename = "temp_session.wav"
-    with open(temp_filename, "wb") as f:
-        f.write(audio_data)
-        
     with st.spinner("🤖 Processing session... (Transcribing and Analyzing)"):
         try:
-            # Step A: Transcribe the audio file using Whisper
-            with open(temp_filename, "rb") as audio_file:
-                transcript_text = client.audio.transcriptions.create(
-                    model="whisper-1",
-                    file=audio_file,
-                    response_format="text"
-                )
+            # Step A: Transcribe the audio directly from memory using Whisper
+            transcript_text = client.audio.transcriptions.create(
+                model="whisper-1",
+                file=audio_value,
+                response_format="text"
+            )
             
             with st.expander("📝 View Full Session Transcript"):
                 st.write(transcript_text)
