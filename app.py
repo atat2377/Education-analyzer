@@ -1,13 +1,15 @@
 import datetime
+import os
+import tempfile
 import streamlit as st
-from openai import OpenAI
+from google import genai
 
-# Initialize OpenAI Client
-client = OpenAI()
+# Initialize Gemini Client (automatically reads GEMINI_API_KEY from Streamlit Secrets)
+client = genai.Client()
 
 st.set_page_config(page_title="EduAssist - One-on-One Session Analyzer", page_icon="🎓")
 st.title("🎓 One-on-One Session Analyzer")
-st.markdown("Record or upload a session below. The AI will separate speakers and analyze pedagogy and student understanding.")
+st.markdown("Record or upload a session below. Gemini will separate speakers and analyze pedagogy and student understanding.")
 
 # Sidebar for Teacher Customization
 st.sidebar.header("🛠️ Teacher Instructions")
@@ -33,7 +35,7 @@ with tab_record:
 
 with tab_upload:
     uploaded_audio = st.file_uploader(
-        "Upload a recording (max 25 MB)",
+        "Upload a recording",
         type=["mp3", "wav", "m4a", "ogg", "webm"]
     )
     if uploaded_audio is not None:
@@ -42,71 +44,82 @@ with tab_upload:
 if audio_source is not None:
     st.audio(audio_source)
 
-    with st.spinner("🤖 Processing session... (Transcribing, Separating Speakers, and Analyzing)"):
-        try:
-            # Step 1: Transcribe audio using Whisper
-            raw_transcript = client.audio.transcriptions.create(
-                model="whisper-1",
-                file=audio_source,
-                response_format="text"
-            )
+    if st.button("🚀 Analyze Session", type="primary"):
+        with st.spinner("🤖 Processing session with Gemini... (Transcribing, Separating Speakers, and Analyzing)"):
+            tmp_path = None
+            uploaded_file = None
+            try:
+                # Save Streamlit UploadedFile temporarily so Gemini Files API can upload it
+                suffix = os.path.splitext(audio_source.name)[1] or ".wav"
+                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_file:
+                    tmp_file.write(audio_source.getvalue())
+                    tmp_path = tmp_file.name
 
-            # Step 2: Separate Teacher vs. Student dialogue
-            diarization_prompt = """
-            You are an expert transcription editor for educational sessions.
-            Reformat the raw transcript below by separating the speakers into **Teacher:** and **Student:** based on conversational context.
-            Keep every word accurate without summarizing or skipping content.
-            """
-            diarization_response = client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[
-                    {"role": "system", "content": diarization_prompt},
-                    {"role": "user", "content": f"Raw transcript:\n\n{raw_transcript}"}
-                ],
-                temperature=0.1
-            )
-            formatted_transcript = diarization_response.choices[0].message.content
+                uploaded_file = client.files.upload(file=tmp_path)
 
-            with st.expander("📝 View Speaker-Separated Transcript"):
-                st.markdown(formatted_transcript)
+                # Step 1: Transcribe and separate Teacher vs. Student directly from audio
+                diarization_prompt = """
+                You are an expert transcription editor for educational sessions.
+                Transcribe this audio word-for-word, separating the speakers into **Teacher:** and **Student:** based on their voices and conversational context.
+                Keep every word accurate without summarizing or skipping content.
+                """
+                transcript_response = client.models.generate_content(
+                    model="gemini-3.8-flash",
+                    contents=[diarization_prompt, uploaded_file]
+                )
+                formatted_transcript = transcript_response.text
 
-            # Step 3: Analyze pedagogy and student understanding
-            analysis_prompt = f"""
-            You are an expert educational consultant. Analyze the following one-on-one session transcript based on the teacher's guidelines.
-            Lesson Goal: {lesson_goal}
-            Analysis Focus:
-            {analysis_focus}
-            """
-            analysis_response = client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[
-                    {"role": "system", "content": analysis_prompt},
-                    {"role": "user", "content": f"Here is the session transcript:\n\n{formatted_transcript}"}
-                ],
-                temperature=0.3
-            )
-            analysis_report = analysis_response.choices[0].message.content
+                # Step 2: Analyze pedagogy and student understanding
+                analysis_prompt = f"""
+                You are an expert educational consultant. Analyze the following one-on-one session transcript based on the teacher's guidelines.
+                Lesson Goal: {lesson_goal}
+                Analysis Focus:
+                {analysis_focus}
 
-            st.success("✅ Analysis Complete!")
-            st.subheader("📊 AI Educational Analysis Report")
-            st.markdown(analysis_report)
+                Session Transcript:
+                {formatted_transcript}
+                """
+                analysis_response = client.models.generate_content(
+                    model="gemini-3.8-flash",
+                    contents=analysis_prompt
+                )
+                analysis_report = analysis_response.text
 
-            # Step 4: Prepare downloadable report
-            date_str = datetime.date.today().isoformat()
-            full_report = (
-                f"# One-on-One Session Report ({date_str})\n\n"
-                f"**Lesson Goal:** {lesson_goal}\n\n"
-                f"## 📊 AI Educational Analysis\n\n{analysis_report}\n\n"
-                f"---\n\n"
-                f"## 📝 Session Transcript\n\n{formatted_transcript}\n"
-            )
+                # Store in session_state so clicking Download doesn't re-run the API
+                st.session_state["transcript"] = formatted_transcript
+                st.session_state["report"] = analysis_report
 
-            st.download_button(
-                label="📥 Download Full Session Report (.md)",
-                data=full_report,
-                file_name=f"session_report_{date_str}.md",
-                mime="text/markdown"
-            )
+            except Exception as e:
+                st.error(f"An error occurred: {e}")
+            finally:
+                if tmp_path and os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+                if uploaded_file:
+                    try:
+                        client.files.delete(name=uploaded_file.name)
+                    except Exception:
+                        pass
 
-        except Exception as e:
-            st.error(f"An error occurred: {e}")
+if "report" in st.session_state and "transcript" in st.session_state:
+    with st.expander("📝 View Speaker-Separated Transcript"):
+        st.markdown(st.session_state["transcript"])
+
+    st.success("✅ Analysis Complete!")
+    st.subheader("📊 AI Educational Analysis Report")
+    st.markdown(st.session_state["report"])
+
+    date_str = datetime.date.today().isoformat()
+    full_report = (
+        f"# One-on-One Session Report ({date_str})\n\n"
+        f"**Lesson Goal:** {lesson_goal}\n\n"
+        f"## 📊 AI Educational Analysis\n\n{st.session_state['report']}\n\n"
+        f"---\n\n"
+        f"## 📝 Session Transcript\n\n{st.session_state['transcript']}\n"
+    )
+
+    st.download_button(
+        label="📥 Download Full Session Report (.md)",
+        data=full_report,
+        file_name=f"session_report_{date_str}.md",
+        mime="text/markdown"
+    )
