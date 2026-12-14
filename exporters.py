@@ -8,10 +8,10 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from fpdf import FPDF
 
-ARABIC_FONT_PATH = "NotoSansArabic-Regular.ttf"
+ARABIC_FONT_PATH = "NotoSansArabic.ttf"
 ARABIC_FONT_URL = (
     "https://githubusercontent.com"
-    "fonts/NotoSansArabic/hinted/ttf/NotoSansArabic-Regular.ttf"
+    "ofl/notosansarabic/NotoSansArabic%5Bwdth%2Cwght%5D.ttf"
 )
 
 @st.cache_resource
@@ -86,15 +86,16 @@ def create_pdf(date_str: str, lesson_goal: str, report: str, transcript: str) ->
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
 
-    use_unicode = font_path is not None
+    use_unicode = font_path is not None and os.path.exists(font_path)
     if use_unicode:
         pdf.add_font("NotoArabic", style="", fname=font_path)
 
     def clean_text(text: str) -> str:
         cleaned = re.sub(r"[\U00010000-\U0010ffff]", "", text)
+        cleaned = cleaned.replace("**", "").replace("### ", "").replace("## ", "").replace("# ", "")
         if not use_unicode:
-            cleaned = re.sub(r"[^\x00-\xff]", "", cleaned)
-        return cleaned.replace("**", "").replace("### ", "").replace("## ", "").replace("# ", "")
+            cleaned = cleaned.encode("latin-1", "ignore").decode("latin-1")
+        return cleaned
 
     def write_lines(text: str, font_size: int = 11, line_height: int = 7):
         for raw_line in clean_text(text).splitlines():
