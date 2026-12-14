@@ -1,30 +1,13 @@
 import io
 import os
 import re
-import requests
-import streamlit as st
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from fpdf import FPDF
 
-ARABIC_FONT_PATH = "NotoSansArabic.ttf"
-ARABIC_FONT_URL = (
-    "https://githubusercontent.com"
-    "ofl/notosansarabic/NotoSansArabic%5Bwdth%2Cwght%5D.ttf"
-)
-
-@st.cache_resource
-def ensure_arabic_font() -> str | None:
-    if not os.path.exists(ARABIC_FONT_PATH):
-        try:
-            resp = requests.get(ARABIC_FONT_URL, timeout=15)
-            resp.raise_for_status()
-            with open(ARABIC_FONT_PATH, "wb") as f:
-                f.write(resp.content)
-        except Exception:
-            return None
-    return ARABIC_FONT_PATH
+ARABIC_FONT = "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf"
+LATIN_FONT = "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"
 
 def has_arabic(text: str) -> bool:
     return bool(re.search(r"[\u0600-\u06FF]", text))
@@ -81,19 +64,20 @@ def create_docx(date_str: str, lesson_goal: str, report: str, transcript: str, i
     return buf.getvalue()
 
 def create_pdf(date_str: str, lesson_goal: str, report: str, transcript: str) -> bytes:
-    font_path = ensure_arabic_font()
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
 
-    use_unicode = font_path is not None and os.path.exists(font_path)
-    if use_unicode:
-        pdf.add_font("NotoArabic", style="", fname=font_path)
+    has_noto = os.path.exists(ARABIC_FONT) and os.path.exists(LATIN_FONT)
+    if has_noto:
+        pdf.add_font("NotoArabic", fname=ARABIC_FONT)
+        pdf.add_font("NotoLatin", fname=LATIN_FONT)
+        pdf.set_fallback_fonts(["NotoLatin"])
 
     def clean_text(text: str) -> str:
         cleaned = re.sub(r"[\U00010000-\U0010ffff]", "", text)
         cleaned = cleaned.replace("**", "").replace("### ", "").replace("## ", "").replace("# ", "")
-        if not use_unicode:
+        if not has_noto:
             cleaned = cleaned.encode("latin-1", "ignore").decode("latin-1")
         return cleaned
 
@@ -103,15 +87,16 @@ def create_pdf(date_str: str, lesson_goal: str, report: str, transcript: str) ->
             if not line:
                 pdf.ln(3)
                 continue
-            if use_unicode:
+            pdf.set_x(pdf.l_margin)
+            if has_noto:
                 pdf.set_font("NotoArabic", size=font_size)
                 direction = "rtl" if has_arabic(line) else "ltr"
                 align = "R" if direction == "rtl" else "L"
                 pdf.set_text_shaping(use_shaping_engine=True, direction=direction)
-                pdf.multi_cell(0, line_height, line, align=align)
+                pdf.multi_cell(pdf.epw, line_height, line, align=align)
             else:
                 pdf.set_font("Helvetica", size=font_size)
-                pdf.multi_cell(0, line_height, line, align="L")
+                pdf.multi_cell(pdf.epw, line_height, line, align="L")
 
     write_lines(f"One-on-One Session Report ({date_str})", font_size=15, line_height=9)
     pdf.ln(2)
