@@ -64,7 +64,8 @@ if audio_source is not None:
                 Keep every word accurate without summarizing or skipping content.
                 """
                 transcript_response = client.models.generate_content(
-                    model="gemini-2.5-flash",
+                   model="gemini-3.5-flash-lite"
+ ,
                     contents=[diarization_prompt, uploaded_file]
                 )
                 formatted_transcript = transcript_response.text
@@ -80,7 +81,7 @@ if audio_source is not None:
                 {formatted_transcript}
                 """
                 analysis_response = client.models.generate_content(
-                    model="gemini-2.5-flash",
+                    model="gemini-3.5-flash-lite",
                     contents=analysis_prompt
                 )
                 analysis_report = analysis_response.text
