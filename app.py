@@ -9,7 +9,7 @@ client = genai.Client()
 
 st.set_page_config(page_title="EduAssist - One-on-One Session Analyzer", page_icon="🎓")
 st.title("🎓 One-on-One Session Analyzer")
-st.markdown("Record or upload a session below. Gemini will separate speakers and analyze pedagogy and student understanding.")
+st.markdown("Record or upload a session below. Gemini will detect the subject, separate speakers, and analyze pedagogy.")
 
 # Sidebar
 st.sidebar.header("🛠️ Teacher Instructions")
@@ -18,7 +18,11 @@ report_language = st.sidebar.selectbox(
     options=["English", "Arabic (العربية)"],
     index=0
 )
-lesson_goal = st.sidebar.text_input("What is the lesson topic/goal?", value="Explaining long division")
+lesson_goal = st.sidebar.text_input(
+    "Lesson Topic / Goal (Optional)",
+    value="",
+    placeholder="Leave blank to auto-detect from audio..."
+)
 analysis_focus = st.sidebar.text_area(
     "What should the AI look for?",
     value="- Identify specific concepts the student struggled with.\n- Did the teacher ask open-ended questions or rush to give answers?\n- List 3 recommendations for the next session."
@@ -67,10 +71,26 @@ if audio_source is not None:
                 formatted_transcript = transcript_response.text
 
                 target_lang = "Arabic" if "Arabic" in report_language else "English"
+
+                # Auto-detect subject/topic if left blank by the teacher
+                if lesson_goal.strip():
+                    detected_topic = lesson_goal.strip()
+                else:
+                    topic_prompt = (
+                        f"Identify the academic subject and specific lesson topic/goal from this tutoring transcript. "
+                        f"Reply in {target_lang} with a single concise phrase only (e.g., 'Mathematics: Long Division' or 'الرياضيات: القسمة المطولة').\n\n"
+                        f"Transcript:\n{formatted_transcript}"
+                    )
+                    topic_response = client.models.generate_content(
+                        model="gemini-3.5-flash-lite",
+                        contents=topic_prompt
+                    )
+                    detected_topic = topic_response.text.strip()
+
                 analysis_prompt = f"""
                 You are an expert educational consultant. Analyze the following one-on-one session transcript based on the teacher's guidelines.
                 Write the entire analysis report in {target_lang}.
-                Lesson Goal: {lesson_goal}
+                Detected Subject & Lesson Goal: {detected_topic}
                 Analysis Focus:
                 {analysis_focus}
 
@@ -85,6 +105,7 @@ if audio_source is not None:
 
                 st.session_state["transcript"] = formatted_transcript
                 st.session_state["report"] = analysis_report
+                st.session_state["detected_topic"] = detected_topic
                 st.session_state["is_arabic"] = (target_lang == "Arabic")
 
             except Exception as e:
@@ -99,10 +120,12 @@ if audio_source is not None:
                         pass
 
 if "report" in st.session_state and "transcript" in st.session_state:
+    final_topic = st.session_state.get("detected_topic", "General Lesson")
+
     with st.expander("📝 View Speaker-Separated Transcript"):
         st.markdown(st.session_state["transcript"])
 
-    st.success("✅ Analysis Complete!")
+    st.success(f"✅ Analysis Complete! | **Detected Topic:** {final_topic}")
     st.subheader("📊 AI Educational Analysis Report")
     st.markdown(st.session_state["report"])
 
@@ -111,13 +134,13 @@ if "report" in st.session_state and "transcript" in st.session_state:
 
     full_md = (
         f"# One-on-One Session Report ({date_str})\n\n"
-        f"**Lesson Goal:** {lesson_goal}\n\n"
+        f"**Subject & Lesson Goal:** {final_topic}\n\n"
         f"## 📊 AI Educational Analysis\n\n{st.session_state['report']}\n\n"
         f"---\n\n"
         f"## 📝 Session Transcript\n\n{st.session_state['transcript']}\n"
     )
-    docx_bytes = create_docx(date_str, lesson_goal, st.session_state["report"], st.session_state["transcript"], is_arabic)
-    pdf_bytes = create_pdf(date_str, lesson_goal, st.session_state["report"], st.session_state["transcript"])
+    docx_bytes = create_docx(date_str, final_topic, st.session_state["report"], st.session_state["transcript"], is_arabic)
+    pdf_bytes = create_pdf(date_str, final_topic, st.session_state["report"], st.session_state["transcript"])
 
     st.subheader("📥 Download Report")
     col1, col2, col3 = st.columns(3)
