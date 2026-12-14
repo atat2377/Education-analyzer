@@ -1,7 +1,11 @@
 import datetime
+import io
 import os
+import re
 import tempfile
 import streamlit as st
+from docx import Document
+from fpdf import FPDF
 from google import genai
 
 # Initialize Gemini Client (automatically reads GEMINI_API_KEY from Streamlit Secrets)
@@ -10,6 +14,73 @@ client = genai.Client()
 st.set_page_config(page_title="EduAssist - One-on-One Session Analyzer", page_icon="🎓")
 st.title("🎓 One-on-One Session Analyzer")
 st.markdown("Record or upload a session below. Gemini will separate speakers and analyze pedagogy and student understanding.")
+
+
+def create_docx(date_str: str, lesson_goal: str, report: str, transcript: str) -> bytes:
+    doc = Document()
+    doc.add_heading(f"One-on-One Session Report ({date_str})", level=1)
+    p = doc.add_paragraph()
+    p.add_run("Lesson Goal: ").bold = True
+    p.add_run(lesson_goal)
+
+    doc.add_heading("AI Educational Analysis", level=2)
+    for line in report.splitlines():
+        clean = line.strip()
+        if not clean:
+            continue
+        if clean.startswith("### "):
+            doc.add_heading(clean[4:].replace("**", ""), level=3)
+        elif clean.startswith("## "):
+            doc.add_heading(clean[3:].replace("**", ""), level=2)
+        elif clean.startswith(("- ", "* ")):
+            doc.add_paragraph(clean[2:].replace("**", ""), style="List Bullet")
+        else:
+            doc.add_paragraph(clean.replace("**", ""))
+
+    doc.add_heading("Session Transcript", level=2)
+    for line in transcript.splitlines():
+        clean = line.strip()
+        if clean:
+            doc.add_paragraph(clean.replace("**", ""))
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def create_pdf(date_str: str, lesson_goal: str, report: str, transcript: str) -> bytes:
+    def safe_text(text: str) -> str:
+        # Remove emojis and unsupported non-latin1 characters for standard PDF font compatibility
+        cleaned = re.sub(r"[^\x00-\xff]", "", text)
+        return cleaned.replace("**", "").replace("### ", "").replace("## ", "").replace("# ", "")
+
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+
+    pdf.set_font("Helvetica", "B", 16)
+    pdf.multi_cell(0, 10, safe_text(f"One-on-One Session Report ({date_str})"))
+    pdf.ln(2)
+
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.multi_cell(0, 7, safe_text(f"Lesson Goal: {lesson_goal}"))
+    pdf.ln(4)
+
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.multi_cell(0, 8, "AI Educational Analysis")
+    pdf.ln(1)
+    pdf.set_font("Helvetica", "", 11)
+    pdf.multi_cell(0, 6, safe_text(report))
+    pdf.ln(5)
+
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.multi_cell(0, 8, "Session Transcript")
+    pdf.ln(1)
+    pdf.set_font("Helvetica", "", 10)
+    pdf.multi_cell(0, 6, safe_text(transcript))
+
+    return bytes(pdf.output())
+
 
 # Sidebar for Teacher Customization
 st.sidebar.header("🛠️ Teacher Instructions")
@@ -49,7 +120,6 @@ if audio_source is not None:
             tmp_path = None
             uploaded_file = None
             try:
-                # Save Streamlit UploadedFile temporarily so Gemini Files API can upload it
                 suffix = os.path.splitext(audio_source.name)[1] or ".wav"
                 with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_file:
                     tmp_file.write(audio_source.getvalue())
@@ -64,8 +134,7 @@ if audio_source is not None:
                 Keep every word accurate without summarizing or skipping content.
                 """
                 transcript_response = client.models.generate_content(
-                   model="gemini-3.5-flash-lite"
- ,
+                    model="gemini-3.5-flash-lite",
                     contents=[diarization_prompt, uploaded_file]
                 )
                 formatted_transcript = transcript_response.text
@@ -86,7 +155,6 @@ if audio_source is not None:
                 )
                 analysis_report = analysis_response.text
 
-                # Store in session_state so clicking Download doesn't re-run the API
                 st.session_state["transcript"] = formatted_transcript
                 st.session_state["report"] = analysis_report
 
@@ -110,17 +178,39 @@ if "report" in st.session_state and "transcript" in st.session_state:
     st.markdown(st.session_state["report"])
 
     date_str = datetime.date.today().isoformat()
-    full_report = (
+    full_md = (
         f"# One-on-One Session Report ({date_str})\n\n"
         f"**Lesson Goal:** {lesson_goal}\n\n"
         f"## 📊 AI Educational Analysis\n\n{st.session_state['report']}\n\n"
         f"---\n\n"
         f"## 📝 Session Transcript\n\n{st.session_state['transcript']}\n"
     )
+    docx_bytes = create_docx(date_str, lesson_goal, st.session_state["report"], st.session_state["transcript"])
+    pdf_bytes = create_pdf(date_str, lesson_goal, st.session_state["report"], st.session_state["transcript"])
 
-    st.download_button(
-        label="📥 Download Full Session Report (.md)",
-        data=full_report,
-        file_name=f"session_report_{date_str}.md",
-        mime="text/markdown"
-    )
+    st.subheader("📥 Download Report")
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        st.download_button(
+            label="📄 Word (.docx)",
+            data=docx_bytes,
+            file_name=f"session_report_{date_str}.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            use_container_width=True
+        )
+    with col2:
+        st.download_button(
+            label="📕 PDF (.pdf)",
+            data=pdf_bytes,
+            file_name=f"session_report_{date_str}.pdf",
+            mime="application/pdf",
+            use_container_width=True
+        )
+    with col3:
+        st.download_button(
+            label="📝 Markdown (.md)",
+            data=full_md,
+            file_name=f"session_report_{date_str}.md",
+            mime="text/markdown",
+            use_container_width=True
+        )
