@@ -1,6 +1,7 @@
 import datetime
 import os
 import tempfile
+import time
 import streamlit as st
 from google import genai
 from exporters import create_docx, create_pdf
@@ -10,6 +11,26 @@ client = genai.Client()
 st.set_page_config(page_title="EduAssist - One-on-One Session Analyzer", page_icon="🎓")
 st.title("🎓 One-on-One Session Analyzer")
 st.markdown("Record or upload a session below. Gemini will detect the subject, separate speakers, and analyze pedagogy.")
+
+MODELS_TO_TRY = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+
+def generate_with_retry(contents):
+    last_error = None
+    for model_name in MODELS_TO_TRY:
+        for attempt in range(3):
+            try:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=contents
+                )
+            except Exception as e:
+                last_error = e
+                err_str = str(e)
+                if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str:
+                    time.sleep(2 * (attempt + 1))
+                    continue
+                raise e
+    raise last_error
 
 # Sidebar
 st.sidebar.header("🛠️ Teacher Instructions")
@@ -47,7 +68,7 @@ if audio_source is not None:
     st.audio(audio_source)
 
     if st.button("🚀 Analyze Session", type="primary"):
-        with st.spinner("🤖 Processing session with Gemini..."):
+        with st.spinner("🤖 Processing 50-minute session with Gemini (this may take 1–2 minutes)..."):
             tmp_path = None
             uploaded_file = None
             try:
@@ -64,15 +85,11 @@ if audio_source is not None:
                 Separate the speakers into **Teacher:** and **Student:** based on their voices and conversational context.
                 Keep every word accurate without translating, summarizing, or skipping content.
                 """
-                transcript_response = client.models.generate_content(
-                    model="gemini-3.5-flash-lite",
-                    contents=[diarization_prompt, uploaded_file]
-                )
+                transcript_response = generate_with_retry([diarization_prompt, uploaded_file])
                 formatted_transcript = transcript_response.text
 
                 target_lang = "Arabic" if "Arabic" in report_language else "English"
 
-                # Auto-detect subject/topic if left blank by the teacher
                 if lesson_goal.strip():
                     detected_topic = lesson_goal.strip()
                 else:
@@ -81,10 +98,7 @@ if audio_source is not None:
                         f"Reply in {target_lang} with a single concise phrase only (e.g., 'Mathematics: Long Division' or 'الرياضيات: القسمة المطولة').\n\n"
                         f"Transcript:\n{formatted_transcript}"
                     )
-                    topic_response = client.models.generate_content(
-                        model="gemini-3.5-flash-lite",
-                        contents=topic_prompt
-                    )
+                    topic_response = generate_with_retry(topic_prompt)
                     detected_topic = topic_response.text.strip()
 
                 analysis_prompt = f"""
@@ -97,10 +111,7 @@ if audio_source is not None:
                 Session Transcript:
                 {formatted_transcript}
                 """
-                analysis_response = client.models.generate_content(
-                    model="gemini-3.5-flash-lite",
-                    contents=analysis_prompt
-                )
+                analysis_response = generate_with_retry(analysis_prompt)
                 analysis_report = analysis_response.text
 
                 st.session_state["transcript"] = formatted_transcript
